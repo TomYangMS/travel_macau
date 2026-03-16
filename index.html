@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>一鍵旅遊 - 互動霓虹</title>
+    <style>
+        /* 基礎重置與防選取設定 (適配移動端) */
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100vh; /* 舊版瀏覽器後備方案 */
+            height: 100dvh; /* 適配 iPhone 真實動態高度，完美佔滿 20:9 豎屏 */
+            background-color: #050505;
+            overflow: hidden;
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: none; /* 阻止移動端默認的滑動與手勢 */
+        }
+
+        #app-container {
+            position: relative;
+            width: 100%;
+            height: 100vh; 
+            height: 100dvh; /* 確保主容器高度與動態視口一致 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* --- 背景層設定 --- */
+        .bg-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center; /* 確保豎屏時背景置中裁切 */
+            transition: opacity 0.3s ease, filter 0.3s ease;
+        }
+
+        /* Canvas 用於顯示定格的第一幀 */
+        #static-bg {
+            opacity: 1;
+            z-index: 1;
+        }
+
+        /* 原始 GIF 用於播放 */
+        #animated-bg {
+            opacity: 0;
+            z-index: 2;
+        }
+
+        /* --- 速度線特效層 --- */
+        #speed-lines {
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            z-index: 5;
+            pointer-events: none;
+            opacity: 0;
+            /* 放射狀動漫速度線 */
+            background: repeating-conic-gradient(
+                from 0deg,
+                transparent 0deg,
+                transparent 2deg,
+                rgba(255, 255, 255, 0.15) 2.2deg,
+                rgba(255, 255, 255, 0.6) 2.5deg,
+                transparent 2.8deg,
+                transparent 5deg,
+                rgba(0, 255, 255, 0.3) 5.2deg,
+                transparent 5.5deg
+            );
+            /* 將中心挖空，確保不擋住按鈕與主要視覺 */
+            mask-image: radial-gradient(circle at center, transparent 20%, black 70%);
+            -webkit-mask-image: radial-gradient(circle at center, transparent 20%, black 70%);
+            transition: opacity 0.3s ease;
+        }
+
+        /* --- 霓虹按鈕設定 --- */
+        #travel-btn {
+            position: relative;
+            z-index: 10;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            
+            /* 適配手機豎屏的橢圓形狀 (加寬、加高以容納大字體) */
+            width: 88vw;
+            max-width: 380px;
+            height: 45vw;
+            max-height: 180px;
+            border-radius: 50%; /* 50% 可創造完美的數學橢圓 */
+            border: 4px solid #fff;
+            
+            /* 實心與磨砂透明質感 (Frosted Glass) */
+            background: rgba(20, 20, 20, 0.8); /* 稍微加深底色，提高文字對比 */
+            backdrop-filter: blur(15px); /* 強烈的磨砂模糊效果 */
+            -webkit-backdrop-filter: blur(15px);
+            
+            /* 文字設定 - 標題顯著放大 */
+            color: #fff;
+            font-size: clamp(3rem, 13vw, 4.5rem); 
+            font-weight: 900;
+            letter-spacing: 5px;
+            text-indent: 5px; /* 平衡 letter-spacing */
+            cursor: pointer;
+            
+            /* 優化後的青藍色霓虹發光效果 - 降低過度曝光，增加清晰度 */
+            text-shadow: 
+                2px 2px 4px rgba(0,0,0,0.8), /* 底部黑影提升文字辨識度 */
+                0 0 10px rgba(0, 255, 255, 0.8), 
+                0 0 20px rgba(0, 255, 255, 0.5);
+            box-shadow: 
+                0 0 15px rgba(0, 255, 255, 0.6), 
+                inset 0 0 15px rgba(0, 255, 255, 0.3); /* 大幅降低內陰影，避免糊住文字 */
+            
+            transition: all 0.2s ease-out;
+            transform: scale(1);
+        }
+
+        /* ====== 長按交互狀態 (Active Mode) ====== */
+        
+        /* 隱藏靜態圖，顯示動態GIF並加入色調變換動畫 */
+        body.active-mode #static-bg {
+            opacity: 0;
+        }
+
+        body.active-mode #animated-bg {
+            opacity: 1;
+            animation: hueShiftBg 1.5s linear infinite;
+        }
+
+        /* 顯示速度線並讓其旋轉產生衝刺感 */
+        body.active-mode #speed-lines {
+            opacity: 1;
+            animation: warpSpin 2s linear infinite;
+        }
+
+        /* 按鈕在長按時縮小，並切換為紫粉色調的霓虹閃爍 (優化曝光度) */
+        body.active-mode #travel-btn {
+            transform: scale(0.92);
+            color: #fff;
+            border-color: #fff;
+            text-shadow: 
+                2px 2px 4px rgba(0,0,0,0.8),
+                0 0 10px rgba(255, 0, 255, 0.8), 
+                0 0 20px rgba(255, 0, 255, 0.5);
+            box-shadow: 
+                0 0 20px rgba(255, 0, 255, 0.6), 
+                inset 0 0 20px rgba(255, 0, 255, 0.3);
+        }
+
+        /* --- 體驗結束 彈出提示框 --- */
+        #end-modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.7); /* 半透明黑底 */
+            backdrop-filter: blur(5px);
+            -webkit-backdrop-filter: blur(5px);
+            z-index: 100;
+            opacity: 0;
+            pointer-events: none; /* 隱藏時不可點擊 */
+            transition: opacity 0.3s ease;
+        }
+
+        #end-modal.show {
+            opacity: 1;
+            pointer-events: auto; /* 顯示時攔截點擊 */
+        }
+
+        .modal-content {
+            color: #fff;
+            font-size: 2rem;
+            font-weight: 900;
+            letter-spacing: 2px;
+            padding: 25px 50px;
+            border: 3px solid #0ff;
+            border-radius: 15px;
+            background: rgba(15, 15, 15, 0.9);
+            text-shadow: 0 0 10px #0ff;
+            box-shadow: 0 0 20px #0ff, inset 0 0 10px #0ff;
+            transform: scale(0.8);
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            cursor: pointer;
+        }
+
+        #end-modal.show .modal-content {
+            transform: scale(1); /* 彈出動畫 */
+        }
+
+        /* --- 動畫 Keyframes --- */
+        @keyframes hueShiftBg {
+            0% { filter: hue-rotate(0deg) saturate(1.2) brightness(1.1); }
+            50% { filter: hue-rotate(180deg) saturate(1.8) brightness(1.3); }
+            100% { filter: hue-rotate(360deg) saturate(1.2) brightness(1.1); }
+        }
+
+        @keyframes warpSpin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="app-container">
+        <!-- 背景 GIF 圖片 -->
+        <img id="animated-bg" class="bg-layer" src="ezgif-5f62ea33327b2cde.gif" alt="Background GIF">
+        
+        <!-- 背景 Canvas (用於繪製 GIF 第一幀以實現靜止效果) -->
+        <canvas id="static-bg" class="bg-layer"></canvas>
+
+        <!-- 速度線圖層 -->
+        <div id="speed-lines"></div>
+
+        <!-- 中心霓虹按鈕 -->
+        <div id="travel-btn">一鍵旅遊</div>
+
+        <!-- 結束提示框 -->
+        <div id="end-modal">
+            <div class="modal-content">體驗結束</div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            const img = document.getElementById('animated-bg');
+            const canvas = document.getElementById('static-bg');
+            const ctx = canvas.getContext('2d');
+            const btn = document.getElementById('travel-btn');
+            const modal = document.getElementById('end-modal');
+            
+            // 提取 GIF 第一幀繪製到 Canvas 上
+            const drawFirstFrame = () => {
+                // 確保圖片已經載入寬高數據
+                if (!img.naturalWidth) {
+                    requestAnimationFrame(drawFirstFrame);
+                    return;
+                }
+                
+                // 根據圖片的實際尺寸設置 Canvas
+                canvas.width = img.naturalWidth;
+                canvas.height = img.naturalHeight;
+                // 將圖片繪製到 Canvas (只會繪製第一幀)
+                ctx.drawImage(img, 0, 0);
+            };
+
+            // 嚴謹檢查圖片加載狀態
+            if (img.complete && img.naturalWidth > 0) {
+                drawFirstFrame();
+            } else {
+                img.addEventListener('load', drawFirstFrame);
+            }
+
+            // --- 交互邏輯 ---
+            let isPressed = false;
+            let timeoutId = null; // 用於控制 3 秒倒數的計時器
+
+            const startPress = (e) => {
+                // 阻止默認事件(防選取、防圖片保存選單跳出等)
+                if (e.type === 'touchstart') {
+                    e.preventDefault(); 
+                }
+                
+                if (isPressed) return;
+                isPressed = true;
+                
+                // 清除之前的結束倒數，並隱藏彈出框
+                if (timeoutId) {
+                    clearTimeout(timeoutId);
+                    timeoutId = null;
+                }
+                modal.classList.remove('show');
+
+                // 啟動動畫與特效
+                document.body.classList.add('active-mode');
+
+                // 嘗試調用手機震動以增強「長按啟動」的手感回饋
+                if (navigator.vibrate) {
+                    navigator.vibrate([50, 30, 50]); 
+                }
+            };
+
+            const endPress = (e) => {
+                if (!isPressed) return;
+                isPressed = false;
+                
+                // 停止動畫與特效
+                document.body.classList.remove('active-mode');
+
+                // 設定 3 秒後彈出「體驗結束」提示框
+                timeoutId = setTimeout(() => {
+                    modal.classList.add('show');
+                }, 3000);
+            };
+
+            // 綁定觸控與滑鼠事件
+            btn.addEventListener('mousedown', startPress);
+            btn.addEventListener('touchstart', startPress, { passive: false });
+
+            // 監聽全域的放開事件，避免滑鼠/手指移出按鈕範圍後卡在 active 狀態
+            window.addEventListener('mouseup', endPress);
+            window.addEventListener('touchend', endPress);
+            window.addEventListener('touchcancel', endPress);
+            window.addEventListener('blur', endPress); // 處理視窗失去焦點
+            
+            // 禁止在按鈕上點擊右鍵 (桌面端體驗優化)
+            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+            // 點擊提示框任意位置即可關閉
+            modal.addEventListener('click', () => {
+                modal.classList.remove('show');
+            });
+        });
+    </script>
+</body>
+</html>
